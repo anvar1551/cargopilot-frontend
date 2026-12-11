@@ -26,35 +26,22 @@ the actual ingress. A local validation does not establish what is running in AWS
 
 ## Dashboard HTTPS proxy
 
-Use these locations inside the TLS virtual host for the approved dashboard
-origin. Adapt the loopback frontend listener to the reviewed deployment.
-Redirect cleartext traffic to HTTPS at the edge.
-
-```nginx
-location ^~ /api/ {
-    proxy_pass http://127.0.0.1:3000;
-    proxy_http_version 1.1;
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Forwarded-Host $http_host;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_buffering off;
-    proxy_cache off;
-    gzip off;
-    access_log off;
-}
-
-location / {
-    proxy_pass http://127.0.0.1:3000;
-    proxy_http_version 1.1;
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Forwarded-Host $http_host;
-    proxy_set_header X-Forwarded-Proto https;
-}
-```
+Include the [dashboard location configuration](nginx-dashboard.locations.conf)
+in the TLS server block for the approved dashboard origin. Both locations
+forward to Next.js. Adapt the loopback frontend listener to the reviewed
+deployment and redirect cleartext to HTTPS at the edge. Keep the private
+Fastify listener out of the dashboard virtual host.
 
 The `/api/` proxy preserves the request URI, browser Origin, cookies and CSRF
-header. The verification used the equivalent routing through a local HTTPS
-proxy. Review and test the actual Nginx configuration before rollout.
+header. Let Next.js handle the Origin and CSRF checks. Keep CORS headers and
+preflight responses out of the Nginx configuration.
+
+A same-origin-only dashboard can leave the Fastify browser-origin allowlist
+empty. An empty list denies requests that send a browser Origin. The gateway
+and originless native requests continue to authenticate on the private API.
+If a separate browser client genuinely needs direct access, configure its exact
+origin with `CORS_ORIGINS`. An unapproved or opaque origin is denied on HTTP
+and when opening a Socket.IO connection.
 
 ## CI
 
