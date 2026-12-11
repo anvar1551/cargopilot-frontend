@@ -6,7 +6,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { clearAuth, dashboardPathForUser, getUser } from "@/lib/auth";
+import { logoutSession } from "@/lib/api";
+import { toast } from "sonner";
+import { dashboardPathForUser, getUser } from "@/lib/auth";
 import { useI18n } from "@/components/i18n/I18nProvider";
 import LanguageSwitcher from "@/components/i18n/LanguageSwitcher";
 
@@ -51,7 +53,7 @@ export default function UserMenu() {
   const settingsHref = `${dashboardHref}/settings`;
 
   const onLogout = async () => {
-    clearAuth();
+    try { await logoutSession(); } catch { toast.error("Server logout could not be confirmed."); return; }
     queryClient.clear();
     router.replace("/login");
   };

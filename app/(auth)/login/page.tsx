@@ -3,7 +3,7 @@
 import { useEffect, useState, useRef } from "react";
 import { requestLogin, type MembershipChoice } from "@/lib/session-contract";
 import { useRouter, useSearchParams } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, restoreSession } from "@/lib/api";
 import {
   hasActiveSession,
   saveAuth,
@@ -14,6 +14,8 @@ import {
 } from "@/lib/auth";
 import { toast } from "sonner";
 import { postLoginDestination } from "@/lib/acceptance-corrections";
+import MfaContinuation from '@/components/security/MfaContinuation';
+import type {IdentityView} from '@/lib/identity-client';
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,9 +24,9 @@ import { Label } from "@/components/ui/label";
 import { Lock, Mail, ShieldCheck, Truck } from "lucide-react";
 
 type LoginResponse = {
-  token: string;
-  refreshToken?: string;
-  accessTokenExpiresInSec?: number;
+  csrf: string;
+  nonce: string;
+  expiresAt: number;
   user: AuthUser | Record<string, unknown>;
 };
 
@@ -51,12 +53,21 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [choices, setChoices] = useState<MembershipChoice[]>([]);
   const [selected, setSelected] = useState("");
+  const [mfa,setMfa]=useState<IdentityView|null>(null);
   const busy = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(()=>{void fetch('/api/auth/session',{cache:'no-store'}).then(r=>r.json()).then(s=>{if(mounted.current&&s.mfa?.pendingLogin)setMfa(s.mfa);}).catch(()=>{});},[]);
 
   useEffect(() => {
-    if (!hasActiveSession()) return;
+    if (!hasActiveSession()) {
+      let cancelled = false;
+      void restoreSession().then(restored => {
+        const user = getUser();
+        if (restored && user && !cancelled) router.replace(dashboardPathForUser(user));
+      });
+      return () => { cancelled = true; };
+    }
     const user = getUser();
     if (!user) return;
     const next = searchParams.get("next");
@@ -75,11 +86,8 @@ export default function LoginPage() {
       const result = await requestLogin((path, body) => api.post<LoginResponse>(path, body), { email, password }, choices, selected || undefined);
       if (!mounted.current || epoch !== authEpoch()) return;
       if (result.choices) { setChoices(result.choices); setSelected(""); return; }
-      const { token, refreshToken, user } = result.session!;
-
-      saveAuth(token, user, {
-        refreshToken, expectedEpoch: epoch,
-      });
+      if(result.mfa){setMfa(result.mfa);setPassword('');setChoices([]);return;}
+      saveAuth(result.session!, { expectedEpoch: epoch });
 
       toast.success("Logged in successfully");
 
@@ -134,6 +142,9 @@ export default function LoginPage() {
             </p>
           </CardHeader>
           <CardContent>
+            {mfa?<MfaContinuation view={mfa} onCancel={()=>{setMfa(null);setPassword('');setSelected('');}} onComplete={value=>{
+              saveAuth(value);setMfa(null);const user=getUser();router.replace(postLoginDestination(user,searchParams.get('next'),dashboardPathForUser(user)));
+            }}/>:<>
             <form className="space-y-4" onSubmit={onSubmit}>
               <div className="space-y-2">
                 <Label htmlFor="email">Email</Label>
@@ -182,7 +193,8 @@ export default function LoginPage() {
               <Button className="h-11 w-full" type="submit" disabled={isSubmitting}>
                 {isSubmitting ? "Signing in..." : "Sign in"}
               </Button>
-            </form>
+            </form></>}
+            <a href="/forgot-password" className="mt-3 inline-flex min-h-11 items-center text-sm font-medium text-emerald-800 underline">Forgot password?</a>
           </CardContent>
         </Card>
       </div>

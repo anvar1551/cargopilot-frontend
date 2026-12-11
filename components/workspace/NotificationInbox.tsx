@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Bell } from "lucide-react";
 import { api } from "@/lib/api";
-import { authContext, authEpoch, getToken } from "@/lib/auth";
+import { authContext, authEpoch } from "@/lib/auth";
 import { useWorkspaceSession, workspaceError } from "@/lib/workspace";
 import {
   fetchNotification,
@@ -23,12 +23,13 @@ import {
   markNotificationRead,
   type NotificationType,
 } from "@/lib/notifications";
-import { connectNotificationFeed } from "@/lib/notification-feed";
 import WorkspaceState from "./WorkspaceState";
 export default function NotificationInbox({
   unreadCount,
+  showLabel = false,
 }: {
   unreadCount: number;
+  showLabel?: boolean;
 }) {
   const { context, epoch } = useWorkspaceSession();
   const [open, setOpen] = useState(false);
@@ -36,22 +37,13 @@ export default function NotificationInbox({
   useEffect(() => {
     if (!context) return;
     const originalEpoch = authEpoch();
-    const url = new URL(
-      String(api.defaults.baseURL ?? window.location.origin),
-      window.location.origin,
-    );
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-    url.pathname = "/socket.io/";
-    url.search = "EIO=4&transport=websocket";
     const refresh = () => {
       void cache.invalidateQueries({ queryKey: ["notifications"] });
     };
-    return connectNotificationFeed({
-      url: url.toString(),
-      token: getToken,
-      current: () => authContext() === context && authEpoch() === originalEpoch,
-      invalidate: refresh,
-    });
+    const timer = setInterval(() => {
+      if (authContext() === context && authEpoch() === originalEpoch) refresh();
+    }, 15000);
+    return () => clearInterval(timer);
   }, [context, epoch, cache]);
   if (!context) return null;
   return (
@@ -59,11 +51,12 @@ export default function NotificationInbox({
       <DialogTrigger asChild>
         <Button
           variant="ghost"
-          size="icon"
+          size={showLabel ? "default" : "icon"}
           aria-label={`Notifications, ${unreadCount} unread`}
-          className="relative"
+          className={showLabel ? "relative wh-notifications" : "relative"}
         >
           <Bell className="h-5 w-5" />
+          {showLabel && <span>Notifications</span>}
           {unreadCount > 0 && (
             <span className="absolute -right-1 -top-1 rounded-full bg-red-600 px-1 text-[10px] text-white">
               {unreadCount > 99 ? "99+" : unreadCount}

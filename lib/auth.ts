@@ -1,3 +1,4 @@
+import { isPreviewRole, PREVIEW_PATH, type PreviewRole } from "./preview";
 import { validateSession, identityKey } from "./session-contract";
 export type Role = "customer" | "manager" | "warehouse" | "driver";
 export type ScopeType =
@@ -14,6 +15,7 @@ export type AuthUser = {
   name: string;
   email: string;
   role: Role;
+  previewRole?: PreviewRole;
   tenantId?: string | null;
   tenantMembershipId?: string | null;
   companyMembershipId?: string | null;
@@ -43,6 +45,11 @@ function readSession(): any {
   if (!isBrowser() || blocked) return null;
   try {
     const value = JSON.parse(window.localStorage.getItem(SESSION_KEY) || "null");
+    if (value?.token || value?.refreshToken) {
+      for (const key of [SESSION_KEY, TOKEN_KEY, USER_KEY, REFRESH_TOKEN_KEY]) window.localStorage.removeItem(key);
+      return null;
+    }
+    for (const key of [TOKEN_KEY, USER_KEY, REFRESH_TOKEN_KEY]) window.localStorage.removeItem(key);
     if (!value?.nonce) return null;
     validateSession(value);
     return value;
@@ -203,6 +210,7 @@ function normalizeAuthUser(user: unknown): AuthUser {
     name: String(raw.name ?? ""),
     email: String(raw.email ?? ""),
     role: normalizeRole(rawRole),
+    previewRole: isPreviewRole(raw.previewRole) ? raw.previewRole : undefined,
     tenantId: raw.tenantId == null ? null : String(raw.tenantId),
     tenantMembershipId: raw.tenantMembershipId == null ? null : String(raw.tenantMembershipId),
     companyMembershipId: raw.companyMembershipId == null ? null : String(raw.companyMembershipId),
@@ -225,77 +233,25 @@ function isBrowser() {
   return typeof window !== "undefined";
 }
 
-export function saveAuth(
-  token: string,
-  user: unknown,
-  options?: { refreshToken?: string | null; expectedEpoch?: string; refreshContext?: string },
-) {
+export function saveAuth(value: unknown, options?: { expectedEpoch?: string; refreshContext?: string }) {
   if (!isBrowser()) return;
   if (options?.expectedEpoch && options.expectedEpoch !== authEpoch()) throw new Error("Session changed; response discarded");
-  const normalizedUser = normalizeAuthUser(user);
-  const session = validateSession({ token, user: normalizedUser, refreshToken: options?.refreshToken }, options?.refreshContext);
-  const nonce = options?.refreshContext ? readSession()?.nonce : window.crypto.randomUUID();
-  if (!nonce) throw new Error("Missing refresh session");
+  const session = validateSession(value, options?.refreshContext);
+  const normalizedUser = normalizeAuthUser(session.user);
   try {
-    window.localStorage.setItem(SESSION_KEY, JSON.stringify({ ...session, nonce }));
-    blocked = false;
+    window.localStorage.setItem(SESSION_KEY, JSON.stringify({ ...session, user: normalizedUser }));
     for (const key of [TOKEN_KEY, USER_KEY, REFRESH_TOKEN_KEY]) window.localStorage.removeItem(key);
-  } catch {
-    blocked = true; epoch++; emitAuth();
-    throw new Error("Session storage unavailable; sign-in was not completed");
-  }
+    blocked = false;
+  } catch { blocked = true; epoch++; emitAuth(); throw new Error("Session storage unavailable"); }
   cachedUserRaw = JSON.stringify(normalizedUser);
   cachedUser = normalizedUser;
   if (!options?.refreshContext) { epoch++; emitAuth(); }
 }
-
-export function getToken(): string | null {
-  if (!isBrowser()) return null;
-  return readSession()?.token ?? null;
+export function getPreviewNonce(): string | null {
+  const session = readSession();
+  return isPreviewRole(session?.user?.previewRole) ? session.nonce : null;
 }
-
-export function setToken(token: string) {
-  void token;
-  if (!isBrowser()) return;
-  throw new Error("Use a complete bound session");
-}
-
-export function getRefreshToken(): string | null {
-  if (!isBrowser()) return null;
-  return readSession()?.refreshToken ?? null;
-}
-
-export function setRefreshToken(refreshToken: string) {
-  void refreshToken;
-  if (!isBrowser()) return;
-  throw new Error("Use a complete bound session");
-}
-
-function decodeJwtPayload(token: string): Record<string, unknown> | null {
-  const parts = token.split(".");
-  if (parts.length < 2) return null;
-  try {
-    const normalized = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const padded = normalized.padEnd(
-      normalized.length + ((4 - (normalized.length % 4)) % 4),
-      "=",
-    );
-    const payload = window.atob(padded);
-    return JSON.parse(payload) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
-
-/** Returns true when JWT has an exp claim and it is already expired. */
-export function isTokenExpired(token: string | null | undefined): boolean {
-  if (!token) return true;
-  if (!isBrowser()) return false;
-  const payload = decodeJwtPayload(token);
-  const exp = payload?.exp;
-  if (typeof exp !== "number") return false;
-  return exp * 1000 <= Date.now();
-}
+export function getCsrfToken() { return readSession()?.csrf ?? null; }
 
 export function getUser(): AuthUser | null {
   if (!isBrowser()) return null;
@@ -336,15 +292,13 @@ export function clearAuth() {
 
 /** Basic client-side session check (presence + non-expired JWT). */
 export function hasActiveSession() {
-  const token = getToken();
-  const user = getUser();
-  return Boolean(token && user && !isTokenExpired(token));
+  return Boolean(readSession()?.user);
 }
 
 export function roleToDashboardPath(role: Role): string {
   switch (role) {
     case "manager":
-      return "/dashboard/manager";
+      return "/dashboard/overview";
     case "warehouse":
       return "/dashboard/warehouse";
     case "driver":
@@ -389,7 +343,11 @@ export function dashboardPathForUser(
   user: AuthUser | null | undefined,
 ): string {
   if (!user) return "/dashboard/customer";
+  if (user.previewRole) return PREVIEW_PATH;
   const roleCodes = user.roleCodes ?? [];
+  if(roleCodes.some(code=>["warehouse-connection-viewer.v1","warehouse-connection-editor.v1","warehouse-connection-publisher.v1"].includes(code))&&hasPermission(user,"warehouseConnection.read"))return "/dashboard/warehouse-connections";
+  if(roleCodes.some(code=>["delivery-zone-viewer.v1","delivery-zone-editor.v1","delivery-zone-publisher.v1"].includes(code))&&hasPermission(user,"deliveryZone.read"))return "/dashboard/delivery-zones";
+  if(roleCodes.some(code=>["linehaul-member.v1","linehaul-warehouse-member.v1"].includes(code)))return "/dashboard/linehaul";
   const hasErpWorkspaceRole = roleCodes.some(isErpWorkspaceRoleCode);
   const hasWarehouseWorkspaceRole = roleCodes.some(
     isWarehouseWorkspaceRoleCode,
@@ -399,7 +357,7 @@ export function dashboardPathForUser(
     return "/dashboard/warehouse";
   }
   if (hasErpWorkspaceRole) {
-    return "/dashboard/manager";
+    return "/dashboard/overview";
   }
   if (
     user.role !== "manager" &&
@@ -420,7 +378,7 @@ export function dashboardPathForUser(
     hasPermission(user, "finance.bankReconciliation.read") ||
     hasPermission(user, "finance.reports.read")
   ) {
-    return "/dashboard/manager";
+    return "/dashboard/overview";
   }
   if (getPrimaryWarehouseId(user) || hasPermission(user, "warehouse.scanIn")) {
     return "/dashboard/warehouse";

@@ -2,7 +2,8 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { dashboardPathForUser, getToken, getUser } from "@/lib/auth";
+import { dashboardPathForUser, hasActiveSession, getUser } from "@/lib/auth";
+import { postLoginDestination } from "@/lib/acceptance-corrections";
 
 export default function DashboardLayout({
   children,
@@ -12,17 +13,18 @@ export default function DashboardLayout({
   const router = useRouter();
 
   useEffect(() => {
-    const token = getToken();
+    const active = hasActiveSession();
     const user = getUser();
 
-    if (!token || !user) {
+    if (!active || !user) {
       router.replace("/login");
       return;
     }
 
     // Ensure user stays in correct role dashboard
     const expectedPath = dashboardPathForUser(user);
-    if (!window.location.pathname.startsWith(expectedPath)) {
+    const requested=window.location.pathname+window.location.search+window.location.hash;
+    if (window.location.pathname !== '/dashboard/manager' && postLoginDestination(user, requested, expectedPath) !== requested) {
       router.replace(expectedPath);
     }
   }, [router]);

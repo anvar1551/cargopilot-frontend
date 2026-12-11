@@ -1,5 +1,5 @@
 import { api, tryRefreshSession } from "@/lib/api";
-import { getToken, authEpoch, authContext, subscribeAuth } from "@/lib/auth";
+import { hasActiveSession, authEpoch, authContext, subscribeAuth } from "@/lib/auth";
 
 type SseFrame = {
   event: string;
@@ -135,19 +135,12 @@ export function subscribeAuthenticatedSse(args: SubscribeAuthenticatedSseArgs) {
     if (closed || epoch !== authEpoch()) return;
 
     try {
-      let token = getToken();
-      if (!token) {
-        const refreshed = await tryRefreshSession();
-        if (!refreshed) throw new Error("SSE_AUTH_MISSING");
-        token = getToken();
-      }
-      if (!token) throw new Error("SSE_AUTH_MISSING");
-
+      if (!hasActiveSession() && !await tryRefreshSession()) throw new Error("SSE_AUTH_MISSING");
       if (epoch !== authEpoch()) return;
       const lastEventId = readLastEventId(cursorKey);
       const headers: Record<string, string> = {
         Accept: "text/event-stream",
-        Authorization: `Bearer ${token}`,
+        "X-Session-Context": authContext()!,
         "Cache-Control": "no-cache",
       };
       if (lastEventId) headers["Last-Event-ID"] = lastEventId;

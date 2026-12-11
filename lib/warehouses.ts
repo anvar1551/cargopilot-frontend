@@ -1,5 +1,5 @@
 // lib/warehouses.ts
-import { getToken } from "@/lib/auth"; // adjust if your token helper file differs
+import { authContext } from "@/lib/auth"; // adjust if your token helper file differs
 import { api } from "./api";
 
 export const WAREHOUSE_TYPES = ["warehouse", "pickup_point"] as const;
@@ -62,8 +62,7 @@ export function getWarehouseCapabilities(type?: string | null) {
 }
 
 function authHeaders() {
-  const token = getToken();
-  return { Authorization: `Bearer ${token}` };
+  return { "X-Session-Context": authContext() ?? "" };
 }
 
 export async function fetchWarehouses(): Promise<Warehouse[]> {
