@@ -1,3 +1,4 @@
+import { staffAccessHome } from "./acceptance-corrections";
 import { isPreviewRole, PREVIEW_PATH, type PreviewRole } from "./preview";
 import { validateSession, identityKey } from "./session-contract";
 export type Role = "customer" | "manager" | "warehouse" | "driver";
@@ -389,5 +390,5 @@ export function dashboardPathForUser(
   ) {
     return "/dashboard/driver";
   }
-  return roleToDashboardPath(user.role);
+  return staffAccessHome(user) ?? roleToDashboardPath(user.role);
 }

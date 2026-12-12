@@ -1,5 +1,14 @@
 import type { AuthUser } from "./auth";
 
+const staffAccessPath = "/dashboard/manager/users";
+const staffAccessPermissions = ["membership.invite", "membership.delegateOperational"];
+
+export function staffAccessHome(user: AuthUser): string | null {
+  const permissions = new Set(user.permissionCodes ?? []);
+  return user.tenantId && user.companyId && user.companyMembershipId && user.tenantMembershipId &&
+    staffAccessPermissions.every(permission => permissions.has(permission)) ? staffAccessPath : null;
+}
+
 // Navigation hints only. Every read/mutation still requires server authorization.
 export function postLoginDestination(user: AuthUser | null, next: string | null, home: string): string {
   if (!user?.tenantId || !user.companyId || !user.companyMembershipId || !user.tenantMembershipId || !next) return home;
